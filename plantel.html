@@ -1,0 +1,235 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Plantel · Portal Supervisor Tigo</title><meta name="robots" content="noindex"><style>
+body{margin:0;background:#f2f2f2;color:#16233b;font:14px 'Hanken Grotesk',Segoe UI,Arial,sans-serif}
+header{background:#003575;color:#fff;padding:22px 32px}header h1{margin:0;font-weight:300;font-size:30px;letter-spacing:.04em}header h1 b{font-weight:700}
+header p{margin:6px 0 0;opacity:.8;font-size:13px}main{padding:22px 32px}
+.cifras{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:18px}.cifra{background:#fff;border-top:3px solid #003575;padding:10px 20px;min-width:130px}
+.cifra b{display:block;font-size:28px;font-weight:300;color:#1f4f95}.cifra span{font-size:12px;color:#667}
+.barra{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px;align-items:center}
+input,select,button{font:inherit;padding:7px 10px;border:1px solid #bcc6d8;background:#fff;border-radius:3px}
+button{cursor:pointer;border-color:#003575;color:#003575;font-weight:600}button.p{background:#003575;color:#fff}.der{margin-left:auto}
+.caja{background:#fff;overflow:auto;max-height:305px}table{width:100%;border-collapse:collapse}
+th{position:sticky;top:0;background:#003575;color:#fff;font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;text-align:left;padding:7px 8px;white-space:nowrap}
+td{padding:3px 8px;border-bottom:1px solid #e3e7ee;font-size:12.5px;white-space:nowrap;height:18px}
+tr.baja td{color:#9aa}td button{font-size:11px;padding:0 8px;line-height:17px}
+dialog{border:0;border-top:4px solid #003575;padding:22px;width:520px;max-width:92vw}dialog::backdrop{background:rgba(0,20,50,.55)}
+.form{display:grid;grid-template-columns:1fr 1fr;gap:10px}.form label{font-size:11px;color:#667;display:flex;flex-direction:column;gap:3px}
+</style></head><body>
+<header><h1>PLANTEL <b>TÉCNICOS</b></h1><p>Solo administradores · contiene claves de acceso · <a href="index.html" style="color:#fff">Volver al portal</a></p></header>
+<form id="ingreso" style="max-width:340px;margin:50px auto;background:#fff;border-top:3px solid #003575;padding:26px;display:none;flex-direction:column;gap:12px"><input id="u" placeholder="Usuario" autocomplete="username" required><input id="c" type="password" placeholder="Clave" autocomplete="current-password" required><button class="p">Ingresar</button></form><p id="msg" style="text-align:center;color:#a3261c"></p><main style="display:none"><div class="cifras" id="cifras"></div>
+<div class="barra"><input id="q" placeholder="Buscar nombre o RUT"><select id="fEmpresa"></select><select id="fAgencia"></select><select id="fEstado"></select>
+<button id="ver">Mostrar claves</button><button class="der" id="exp">Exportar a Excel</button><button class="p" id="nuevo">Agregar técnico</button></div>
+<div class="caja"><table><thead><tr id="cab"></tr></thead><tbody id="filas"></tbody></table></div>
+<p id="pie" style="font-size:12px;color:#667"></p></main>
+<dialog id="dlg"><h3 id="dTit" style="margin-top:0"></h3><form method="dialog" id="frm"><div class="form" id="campos"></div>
+<div class="barra" style="margin:16px 0 0"><button class="der" value="no" formnovalidate>Cancelar</button><button class="p" value="si">Guardar</button></div></form></dialog>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+// Cliente de acceso (navegador). Lo incrustan la pantalla de ingreso de las
+// paginas protegidas (plantilla-acceso.html) y la pagina de administracion
+// (plantilla-admin.html). Habla con Supabase por su API REST, sin librerias.
+// El supervisor escribe solo "usuario" y clave: por dentro el usuario es el
+// correo ficticio usuario@DOMINIO, porque Supabase exige un correo.
+const Acceso = (() => {
+  const CLAVE_SESION = 'portal_sesion';
+  const CLAVE_USUARIO = 'portal_usuario';   // ultimo usuario que entro en este navegador (nunca la clave)
+  const CLAVE_MANTENER = 'portal_mantener'; // '1' si marco "Mantener la sesion iniciada"
+  const DURACION_MS = 12 * 60 * 60 * 1000;  // pasado este tiempo se pide la clave de nuevo
+  const DURACION_LARGA_MS = 30 * 24 * 60 * 60 * 1000; // si marco "Mantener la sesion iniciada"
+  let cfg = { url: '', key: '', dominio: 'portal.local' };
+
+  function configurar(c) { cfg = Object.assign(cfg, c); }
+
+  async function pedir(metodo, ruta, cuerpo, token) {
+    const headers = { apikey: cfg.key };
+    if (token) headers.Authorization = 'Bearer ' + token;
+    if (cuerpo !== undefined) headers['Content-Type'] = 'application/json';
+    const r = await fetch(cfg.url + ruta, { method: metodo, headers, body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo) });
+    let datos = null;
+    try { datos = await r.json(); } catch (e) { /* respuesta sin cuerpo */ }
+    return { ok: r.ok, estado: r.status, datos };
+  }
+
+  function leerSesion() {
+    try {
+      const s = JSON.parse(localStorage.getItem(CLAVE_SESION));
+      if (s && s.rt && Date.now() - s.desde < (s.dura || DURACION_MS)) return s;
+    } catch (e) { /* sin sesion */ }
+    salir();
+    return null;
+  }
+  // d = respuesta de Supabase Auth. El token de acceso se guarda con su
+  // vencimiento para reutilizarlo al pasar de una pagina a otra.
+  function guardarSesion(d, desde, dura) {
+    const sesion = { rt: d.refresh_token, desde, dura, at: d.access_token, vence: Date.now() + (d.expires_in || 3600) * 1000 };
+    try { localStorage.setItem(CLAVE_SESION, JSON.stringify(sesion)); } catch (e) { /* modo privado */ }
+  }
+  function haySesion() { return !!leerSesion(); }
+  function ultimoUsuario() { try { return localStorage.getItem(CLAVE_USUARIO) || ''; } catch (e) { return ''; } }
+  function salir() {
+    try { localStorage.removeItem(CLAVE_SESION); } catch (e) { /* nada que borrar */ }
+  }
+
+  function normalizarUsuario(u) { return String(u || '').trim().toLowerCase(); }
+
+  // Devuelve el token de acceso, o null si usuario o clave no corresponden.
+  // Con mantener = true la sesion dura 30 dias en este navegador en vez de 12 horas.
+  async function entrar(usuario, clave, mantener) {
+    const r = await pedir('POST', '/auth/v1/token?grant_type=password', { email: normalizarUsuario(usuario) + '@' + cfg.dominio, password: clave });
+    if (!r.ok) {
+      if (r.estado === 400 || r.estado === 401 || r.estado === 422) return null;
+      throw new Error('El servicio de acceso respondió ' + r.estado);
+    }
+    if (mantener === undefined) mantener = quiereMantener();
+    recordarMantener(mantener);
+    guardarSesion(r.datos, Date.now(), mantener ? DURACION_LARGA_MS : DURACION_MS);
+    try { localStorage.setItem(CLAVE_USUARIO, normalizarUsuario(usuario)); } catch (e) { /* modo privado */ }
+    return r.datos.access_token;
+  }
+
+  // Retoma la sesion guardada en este navegador (si no ha vencido).
+  // Con renovar = true pide un token nuevo aunque el guardado no haya vencido.
+  async function retomar(renovar) {
+    const s = leerSesion();
+    if (!s) return null;
+    if (!renovar && s.at && Date.now() < s.vence - 60000) return s.at;
+    const r = await pedir('POST', '/auth/v1/token?grant_type=refresh_token', { refresh_token: s.rt });
+    if (!r.ok) {
+      // Otra pestana pudo renovar al mismo tiempo: si ya dejo un token nuevo, se usa ese.
+      const otra = leerSesion();
+      if (otra && otra.rt !== s.rt && otra.at && Date.now() < otra.vence - 60000) return otra.at;
+      // Solo se cierra la sesion si Supabase la rechaza; una caida de red o del
+      // servicio no debe obligar a escribir la clave otra vez.
+      if (r.estado === 400 || r.estado === 401 || r.estado === 403) { salir(); return null; }
+      throw new Error('El servicio de acceso respondió ' + r.estado);
+    }
+    guardarSesion(r.datos, s.desde, s.dura);
+    return r.datos.access_token;
+  }
+
+  // Si la persona eligio "Mantener la sesion iniciada", se recuerda para la proxima vez.
+  function quiereMantener() { try { return localStorage.getItem(CLAVE_MANTENER) === '1'; } catch (e) { return false; } }
+  function recordarMantener(si) { try { localStorage.setItem(CLAVE_MANTENER, si ? '1' : '0'); } catch (e) { /* modo privado */ } }
+
+  function rpc(nombre, args, token) { return pedir('POST', '/rest/v1/rpc/' + nombre, args, token); }
+  function leer(ruta, token) { return pedir('GET', '/rest/v1/' + ruta, undefined, token); }
+  function funcion(nombre, cuerpo, token) { return pedir('POST', '/functions/v1/' + nombre, cuerpo, token); }
+
+  // Pantalla para definir una clave propia (clave provisoria). Se resuelve
+  // cuando Supabase acepta la clave nueva.
+  function pedirClaveNueva(token) {
+    return new Promise((listo) => {
+      const capa = document.createElement('div');
+      capa.style.cssText = 'position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px;background:linear-gradient(135deg,#003575,#00224d);font-family:Helvetica,Arial,sans-serif;';
+      const campo = 'width:100%;padding:11px 12px;font-size:16px;border:1px solid #b9c0cc;border-radius:2px;box-sizing:border-box;';
+      const rotulo = 'display:block;font-size:11px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:#62646e;margin:14px 0 6px;';
+      capa.innerHTML = '<form style="width:100%;max-width:400px;background:#fff;border-top:3px solid #f0a500;padding:28px;box-sizing:border-box;">'
+        + '<p style="margin:0 0 6px;font-size:11px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:#3c62ac;">Primer ingreso</p>'
+        + '<h1 style="margin:0 0 6px;font-size:24px;font-weight:300;color:#003575;">Define tu <strong>clave</strong></h1>'
+        + '<p style="margin:0 0 8px;font-size:14px;color:#62646e;line-height:1.5;">La clave que te entregaron es provisoria. Elige una propia de 8 caracteres o más, distinta de la actual.</p>'
+        + '<label style="' + rotulo + '">Clave nueva</label><input type="password" autocomplete="new-password" minlength="8" required style="' + campo + '">'
+        + '<label style="' + rotulo + '">Repite la clave nueva</label><input type="password" autocomplete="new-password" minlength="8" required style="' + campo + '">'
+        + '<button type="submit" style="width:100%;margin-top:22px;padding:12px;font-size:13px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:#fff;background:#003575;border:0;border-radius:2px;cursor:pointer;">Guardar clave</button>'
+        + '<div role="alert" style="display:none;margin-top:16px;padding:10px 12px;font-size:14px;color:#a3261c;background:#f8e3e0;border-left:3px solid #a3261c;"></div></form>';
+      document.body.appendChild(capa);
+      const form = capa.querySelector('form'), campos = capa.querySelectorAll('input'), aviso = capa.querySelector('[role=alert]'), boton = capa.querySelector('button');
+      const avisar = (t) => { aviso.textContent = t; aviso.style.display = t ? 'block' : 'none'; };
+      campos[0].focus();
+      form.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        if (campos[0].value !== campos[1].value) { avisar('Las dos claves no coinciden.'); return; }
+        boton.disabled = true;
+        try {
+          const r = await rpc('cambiar_clave', { p_nueva: campos[0].value }, token);
+          if (r.ok && r.datos && r.datos.ok) { capa.remove(); listo(); return; }
+          const motivo = r.datos && r.datos.motivo;
+          avisar(motivo === 'igual' ? 'La clave nueva debe ser distinta de la que te entregaron.'
+            : motivo === 'corta' ? 'La clave debe tener 8 caracteres o más.'
+            : 'No se pudo guardar la clave (' + (motivo || r.estado) + ').');
+        } catch (err) { avisar('No se pudo guardar la clave. Revisa tu conexión.'); }
+        boton.disabled = false;
+      });
+    });
+  }
+
+  return { quiereMantener, pedirClaveNueva, configurar, entrar, retomar, haySesion, ultimoUsuario, salir, rpc, leer, funcion, normalizarUsuario };
+})();
+
+const CFG = {"url": "https://enoclwynrxaizjgvqhim.supabase.co", "key": "sb_publishable_aoJKG0x8aVtY6GSyWIwfCw_awWdTKKN", "dominio": "supervisores.portal.invalid"};
+Acceso.configurar(CFG);
+let BASE = [], token = null;
+const COLS = [['rut','RUT'],['nombre','Nombre'],['empresa','Empresa'],['zona','Zona'],['agencia','Agencia'],['supervisor','Supervisor'],['estado','Estado'],['ingreso','Fecha ingreso'],['celular','Celular'],['academia','Academia'],['clave','Clave portal técnico']];
+const ESTADOS = ['Ingresado','Pendiente','Vacaciones','Baja'];
+const $ = (i) => document.getElementById(i);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let ver = false, editando = null;
+const lista = () => [...BASE].sort((a, b) => a.nombre.localeCompare(b.nombre));
+function opciones(id, campo, todos) { const v = $(id).value; $(id).innerHTML = '<option value="">' + todos + '</option>' + [...new Set(lista().map((p) => p[campo]).filter(Boolean))].sort().map((x) => '<option>' + esc(x) + '</option>').join(''); $(id).value = v; }
+const filtrados = () => { const q = $('q').value.trim().toLowerCase(); return lista().filter((p) => (!q || (p.nombre + ' ' + p.rut).toLowerCase().includes(q)) && (!$('fEmpresa').value || p.empresa === $('fEmpresa').value) && (!$('fAgencia').value || p.agencia === $('fAgencia').value) && (!$('fEstado').value || p.estado === $('fEstado').value)); };
+function pintar() {
+  opciones('fEmpresa','empresa','Todas las empresas'); opciones('fAgencia','agencia','Todas las agencias'); opciones('fEstado','estado','Todos los estados');
+  const t = lista(), f = filtrados();
+  $('cifras').innerHTML = [['Técnicos', t.length], ['Ingresados', t.filter((p) => p.estado === 'Ingresado').length], ['Pendientes', t.filter((p) => p.estado === 'Pendiente').length], ['Con Academia', t.filter((p) => p.academia === 'Creado').length], ['Con clave de portal', t.filter((p) => p.clave).length]].map(([a, b]) => '<div class="cifra"><b>' + b + '</b><span>' + a + '</span></div>').join('');
+  $('cab').innerHTML = COLS.map((c) => '<th>' + c[1] + '</th>').join('') + '<th></th>';
+  $('filas').innerHTML = f.map((p) => '<tr class="' + (p.estado === 'Baja' ? 'baja' : '') + '">' + COLS.map(([k]) => '<td>' + esc(k === 'clave' && p[k] && !ver ? '••••••' : p[k] || '—') + '</td>').join('') + '<td><button data-r="' + esc(p.rut) + '">Editar</button></td></tr>').join('');
+  $('pie').textContent = f.length + ' de ' + t.length + ' técnicos';
+}
+function abrir(p) {
+  editando = p;
+  $('dTit').textContent = p ? 'Editar técnico' : 'Agregar técnico';
+  $('campos').innerHTML = COLS.filter(([k]) => k !== 'academia').map(([k, n]) => '<label>' + n + (k === 'estado'
+    ? '<select name="estado">' + ESTADOS.map((e) => '<option' + (p && p.estado === e ? ' selected' : '') + '>' + e + '</option>').join('') + '</select>'
+    : '<input name="' + k + '" value="' + esc(p ? p[k] : '') + '"' + (k === 'rut' && p ? ' readonly' : '') + (k === 'rut' || k === 'nombre' ? ' required' : '') + '>') + '</label>').join('');
+  $('dlg').returnValue = ''; $('dlg').showModal();
+}
+$('dlg').addEventListener('close', async () => {
+  if ($('dlg').returnValue !== 'si') return;
+  const d = Object.fromEntries(new FormData($('frm'))); d.nombre = d.nombre.trim().toUpperCase(); d.rut = d.rut.trim().toUpperCase();
+  if (!editando && lista().some((p) => p.rut === d.rut)) { alert('Ese RUT ya está en el plantel.'); return; }
+  const fila = { academia: editando ? editando.academia : 'Sin usuario' };
+  COLS.forEach(([k]) => { if (k !== 'academia') fila[k] = (d[k] || '').trim(); });
+  try { await guardar(fila, !editando); await traer(); } catch (e) { alert('No se guardó: ' + e.message); }
+});
+$('filas').addEventListener('click', (e) => { const b = e.target.closest('button[data-r]'); if (b) abrir(lista().find((p) => p.rut === b.dataset.r)); });
+$('nuevo').onclick = () => abrir(null);
+$('ver').onclick = () => { ver = !ver; $('ver').textContent = ver ? 'Ocultar claves' : 'Mostrar claves'; pintar(); };
+$('exp').onclick = () => {
+  const f = [COLS.map((c) => c[1])].concat(filtrados().map((p) => COLS.map(([k]) => p[k] || '')));
+  if (window.XLSX) { const wb = XLSX.utils.book_new(), ws = XLSX.utils.aoa_to_sheet(f); ws['!cols'] = COLS.map((c) => ({ wch: c[0] === 'nombre' || c[0] === 'supervisor' ? 36 : 18 })); ws['!autofilter'] = { ref: ws['!ref'] }; XLSX.utils.book_append_sheet(wb, ws, 'Plantel'); XLSX.writeFile(wb, 'Plantel_tecnicos.xlsx'); return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + f.map((r) => r.join(';')).join('\r\n')], { type: 'text/csv' })); a.download = 'Plantel_tecnicos.csv'; a.click();
+};
+['q','fEmpresa','fAgencia','fEstado'].forEach((i) => $(i).addEventListener('input', pintar));
+async function guardar(fila, nuevo) {
+  token = await Acceso.retomar();
+  if (!token) throw new Error('la sesión venció, vuelve a ingresar');
+  const r = await fetch(CFG.url + '/rest/v1/plantel' + (nuevo ? '' : '?rut=eq.' + encodeURIComponent(fila.rut)), {
+    method: nuevo ? 'POST' : 'PATCH', body: JSON.stringify(fila),
+    headers: { apikey: CFG.key, Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', Prefer: 'return=representation' } });
+  const d = await r.json().catch(() => null);
+  if (!r.ok || !d || !d.length) throw new Error((d && d.message) || 'sin permiso (' + r.status + ')');
+}
+async function traer() {
+  const r = await Acceso.leer('plantel?select=' + COLS.map((c) => c[0]).join(',') + '&order=nombre&limit=1000', token);
+  if (!r.ok) throw new Error((r.datos && r.datos.message) || 'error ' + r.estado);
+  BASE = r.datos; pintar();
+}
+async function abrir_panel() {
+  const r = await Acceso.rpc('ingresar', { p_pagina: 'admin' }, token);
+  if (r.datos && r.datos.motivo === 'cambiar_clave') { await Acceso.pedirClaveNueva(token); return abrir_panel(); }
+  if (!r.ok || !r.datos || !r.datos.ok || r.datos.rol !== 'admin') throw new Error('Esta pantalla es solo para administradores.');
+  await traer();
+  $('ingreso').style.display = 'none'; document.querySelector('main').style.display = ''; $('msg').textContent = '';
+}
+$('ingreso').addEventListener('submit', async (ev) => {
+  ev.preventDefault(); $('msg').textContent = '';
+  try {
+    token = await Acceso.entrar($('u').value, $('c').value);
+    if (!token) throw new Error('Usuario o clave incorrectos.');
+    await abrir_panel(); $('c').value = '';
+  } catch (e) { $('msg').textContent = e.message; }
+});
+(async () => {
+  try { token = await Acceso.retomar(); if (token) { await abrir_panel(); return; } } catch (e) { $('msg').textContent = e.message; }
+  $('ingreso').style.display = 'flex';
+})();
+</script></body></html>

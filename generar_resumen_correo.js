@@ -150,7 +150,7 @@ function construirHtml(r, i, logoBase64, periodoActual, generadoEl) {
     </div>
   </div>
 
-  <footer>Generado ${generadoEl} · Datos de Reincidencias/Infancia COBRA (zona Punta Arenas / Coyhaique)</footer>
+  <footer>Generado ${generadoEl} · Datos de Reincidencias/Infancia COBRA (zona norte)</footer>
 </div>
 </body>
 </html>`;

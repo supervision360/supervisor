@@ -188,7 +188,7 @@ async function main() {
   // Criterios acordados con el equipo (misma logica que la consulta Power Query
   // oficial): solo agencias de la zona SUR, solo filas de COBRA, y se descartan
   // tecnicos "PTA" (placeholders que han aparecido sueltos en el archivo origen).
-  const AGENCIAS_VALIDAS = ['COYHAIQUE', 'PUNTA ARENAS'];
+  const AGENCIAS_VALIDAS = ['ARICA', 'IQUIQUE', 'ANTOFAGASTA', 'CALAMA', 'COPIAPO', 'LA SERENA', 'OVALLE', 'LOS ANDES', 'QUILLOTA', 'QUILPUE', 'VINA DEL MAR', 'VIÑA DEL MAR', 'VALPARAISO', 'SAN ANTONIO'];   // zona norte (07-12-2026)
   const filasAjenas = rowsCrudas.filter((r) =>
     !AGENCIAS_VALIDAS.includes((r['toa_xa_original_agency'] || '').trim()) ||
     (r['toa_xr_company_name'] || '').trim().toUpperCase() !== 'COBRA' ||
@@ -574,7 +574,7 @@ async function main() {
     'Archivo origen: ' + path.basename(csvPath),
     'Generado: ' + new Date().toLocaleString('es-CL'),
     '',
-    'Se descartan las filas que no sean de agencia COYHAIQUE/PUNTA ARENAS, que no sean de la empresa COBRA (toa_xr_company_name), o cuyo tecnico tenga "PTA" en el nombre (placeholders que han aparecido sueltos en el archivo origen). Ademas, dentro de las instalaciones validas, se excluyen las claves de cierre de reparacion F20/F23/913/561/A12/B01/B36/I50 por no representar un caso valido de infancia. Filas descartadas por agencia/empresa/PTA en esta corrida: ' + filasAjenas.length + '.',
+    'Se descartan las filas que no sean de agencia de la zona norte, que no sean de la empresa COBRA (toa_xr_company_name), o cuyo tecnico tenga "PTA" en el nombre (placeholders que han aparecido sueltos en el archivo origen). Ademas, dentro de las instalaciones validas, se excluyen las claves de cierre de reparacion F20/F23/913/561/A12/B01/B36/I50 por no representar un caso valido de infancia. Filas descartadas por agencia/empresa/PTA en esta corrida: ' + filasAjenas.length + '.',
     '',
     'Una "averia de infancia" es una instalacion o traslado (Alta o Traslado) que genero una reparacion (rmdy_*) dentro de su periodo de infancia, segun el campo "infancia" del archivo origen (1 = tuvo reparacion de infancia). El archivo tambien trae Reparaciones (R), que no son una instalacion y quedan fuera de este calculo (no se usan como base de la tasa).',
     '',

@@ -37,6 +37,7 @@ section.hero>.fibers{position:absolute;z-index:1}
 .pie{text-align:center;font:9px/1.6 Helvetica,Arial,sans-serif;letter-spacing:.08em;color:#62646e;padding:4px 16px 22px}.pie b{color:#003575}
 @media (max-width:760px){section.hero::before{width:100%;opacity:.45}section.hero{padding:36px 16px 40px}}
 .marca{background:#fff;display:flex;align-items:center;gap:18px;min-height:72px;padding:0 24px}.marca img{height:40px}.marca i{width:1px;height:34px;background:#d9dbe0}.marca span{font-size:18px;letter-spacing:.12em;text-transform:uppercase;color:#3c62ac;font-weight:300}.marca b{font-weight:700;color:#003575}
+.agm{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12.5px;color:#16233b}.agm label{flex-direction:row !important;align-items:center;gap:5px !important;font-size:12.5px !important;color:#16233b !important;text-transform:none;letter-spacing:0}.agm input{width:auto;margin:0}
 .marca a.casita{margin-left:auto;display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;box-sizing:border-box;border:1px solid #d9dbe0;border-radius:2px;background:#fff;color:#003575}.marca a.casita:hover,.marca a.casita:focus-visible{background:#eef2f8;border-color:#003575}.marca a.casita svg{width:20px;height:20px;display:block}
 </style></head><body>
 <div class="marca"><img src="logo-cobra.png" alt="Cobra"><i></i><span>Portal <b>Supervisor</b></span><a class="casita" href="index.html" title="Volver a Mi Equipo" aria-label="Volver a Mi Equipo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h5v-6h4v6h5V9.5"/></svg></a></div>
@@ -194,9 +195,12 @@ const ESTADOS = ['Ingresado','Pendiente','Vacaciones','Baja'];
 const $ = (i) => document.getElementById(i);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 let ver = false, editando = null;
+const AGS = ['ARICA','IQUIQUE','ANTOFAGASTA','CALAMA','COPIAPO','LA SERENA','OVALLE','LOS ANDES','QUILLOTA','QUILPUE','SAN ANTONIO','VALPARAISO','VIÑA DEL MAR'];
+const sinAc = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
+const agDe = (v) => String(v || '').split(/\s*[,;\/]\s*/).filter(Boolean);
 const lista = () => [...BASE].sort((a, b) => a.nombre.localeCompare(b.nombre));
-function opciones(id, campo, todos) { const v = $(id).value; $(id).innerHTML = '<option value="">' + todos + '</option>' + [...new Set(lista().map((p) => p[campo]).filter(Boolean))].sort().map((x) => '<option>' + esc(x) + '</option>').join(''); $(id).value = v; }
-const filtrados = () => { const q = $('q').value.trim().toLowerCase(); return lista().filter((p) => (!q || (p.nombre + ' ' + p.rut).toLowerCase().includes(q)) && (!$('fEmpresa').value || p.empresa === $('fEmpresa').value) && (!$('fAgencia').value || p.agencia === $('fAgencia').value) && (!$('fEstado').value || p.estado === $('fEstado').value)); };
+function opciones(id, campo, todos) { const v = $(id).value; $(id).innerHTML = '<option value="">' + todos + '</option>' + [...new Set(lista().flatMap((p) => campo === 'agencia' ? agDe(p[campo]) : [p[campo]]).filter(Boolean))].sort().map((x) => '<option>' + esc(x) + '</option>').join(''); $(id).value = v; }
+const filtrados = () => { const q = $('q').value.trim().toLowerCase(); return lista().filter((p) => (!q || (p.nombre + ' ' + p.rut).toLowerCase().includes(q)) && (!$('fEmpresa').value || p.empresa === $('fEmpresa').value) && (!$('fAgencia').value || agDe(p.agencia).includes($('fAgencia').value)) && (!$('fEstado').value || p.estado === $('fEstado').value)); };
 function pintar() {
   opciones('fEmpresa','empresa','Todas las empresas'); opciones('fAgencia','agencia','Todas las agencias'); opciones('fEstado','estado','Todos los estados');
   const t = lista(), f = filtrados();
@@ -210,6 +214,7 @@ function abrir(p) {
   $('dTit').textContent = p ? 'Editar técnico' : 'Agregar técnico';
   $('campos').innerHTML = COLS.filter(([k]) => k !== 'academia').map(([k, n]) => '<label>' + n + (k === 'estado'
     ? '<select name="estado">' + ESTADOS.map((e) => '<option' + (p && p.estado === e ? ' selected' : '') + '>' + e + '</option>').join('') + '</select>'
+    : k === 'agencia' ? 'Agencia (puedes marcar varias)<div class="agm" id="agm">' + AGS.concat(agDe(p && p.agencia).filter((a) => !AGS.some((x) => sinAc(x) === sinAc(a)))).map((a) => '<label><input type="checkbox" value="' + esc(a) + '"' + (agDe(p && p.agencia).some((x) => sinAc(x) === sinAc(a)) ? ' checked' : '') + '>' + esc(a) + '</label>').join('') + '</div>'
     : '<input name="' + k + '" value="' + esc(p ? p[k] : '') + '"' + (k === 'rut' && p ? ' readonly' : '') + (k === 'rut' || k === 'nombre' ? ' required' : '') + '>') + '</label>').join('');
   $('dlg').returnValue = ''; $('dlg').showModal();
 }
@@ -219,6 +224,7 @@ $('dlg').addEventListener('close', async () => {
   if (!editando && lista().some((p) => p.rut === d.rut)) { alert('Ese RUT ya está en el plantel.'); return; }
   const fila = { academia: editando ? editando.academia : 'Sin usuario' };
   COLS.forEach(([k]) => { if (k !== 'academia') fila[k] = (d[k] || '').trim(); });
+  fila.agencia = [...document.querySelectorAll('#agm input:checked')].map((i) => i.value).join(', ');
   try { await guardar(fila, !editando); await traer(); } catch (e) { alert('No se guardó: ' + e.message); }
 });
 $('filas').addEventListener('click', (e) => { const b = e.target.closest('button[data-r]'); if (b) abrir(lista().find((p) => p.rut === b.dataset.r)); });

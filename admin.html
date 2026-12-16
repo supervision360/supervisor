@@ -15,7 +15,7 @@
   body{ margin:0; min-height:100vh; display:flex; flex-direction:column; font:400 15px/1.55 var(--font); background:#f2f2f2; color:var(--ink); }
   :focus-visible{ outline:2px solid var(--amber); outline-offset:2px; }
   header{ background:#fff; border-bottom:1px solid var(--line); }
-  .wrap{ max-width:1400px; margin:0 auto; padding-inline:24px; }
+  .wrap{ width:100%; box-sizing:border-box; min-width:0; max-width:1400px; margin:0 auto; padding-inline:24px; }   /* sin esto la tabla ancha estiraba toda la pagina */
   .brand-row{ min-height:72px; display:flex; align-items:center; gap:18px; padding-block:8px; }
   .brand-row img{ height:40px; }
   .brand-divider{ width:1px; height:34px; background:var(--line); }
@@ -56,10 +56,11 @@
   button:hover{ background:var(--navy-dark); }
   button.sec{ color:var(--navy); background:#fff; border-color:#b9c0cc; padding:6px 10px; font-size:11px; white-space:nowrap; }
   button.sec:hover{ border-color:var(--navy); background:#fff; }
-  .fila-form{ display:grid; grid-template-columns:repeat(4,minmax(140px,1fr)) auto; gap:14px; align-items:end; }
+  .fila-form{ display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:14px; align-items:end; }
   textarea{ width:100%; padding:9px 10px; font:400 14px/1.5 var(--mono); color:var(--ink); border:1px solid #b9c0cc; border-radius:2px; resize:vertical; }
   .fila-varios{ display:flex; gap:14px; align-items:end; margin-top:12px; }
   .fila-varios > div{ width:260px; max-width:100%; }
+  .fila-varios{ flex-wrap:wrap; }
   .filtros{ display:flex; flex-wrap:wrap; gap:14px; align-items:end; margin-bottom:14px; }
   .filtros > div{ min-width:160px; }
   .acciones{ display:grid; grid-template-columns:repeat(4,max-content); gap:6px; }
@@ -141,6 +142,7 @@
         <div><label for="nNombre">Nombre</label><input id="nNombre" placeholder="Juan Pérez" required></div>
         <div><label for="nClave">Clave</label><input id="nClave" type="text" minlength="6" autocomplete="off" required></div>
         <div><label for="nRol">Rol</label><select id="nRol"><option value="supervisor">Supervisor</option><option value="admin">Administrador</option></select></div>
+        <div><label for="nEmpresa">Empresa</label><select id="nEmpresa"><option value="">Ninguna (ve toda la operación)</option><option>FOECH</option><option>LEGEND</option><option>MT TECHNOLOGY</option><option value="__otra">Otra empresa…</option></select></div>
         <button type="submit">Crear</button>
       </div>
       <div class="aviso" id="avisoUsuarios" role="status"></div>
@@ -152,6 +154,7 @@
       <textarea id="vLista" rows="6" spellcheck="false" placeholder="jperez, Juan Pérez&#10;mrojas, María Rojas" required></textarea>
       <div class="fila-varios">
         <div><label for="vClave">Clave para todos</label><input id="vClave" type="text" minlength="6" autocomplete="off" required></div>
+        <div><label for="vEmpresa">Empresa de todos</label><select id="vEmpresa"><option value="">Ninguna (ve toda la operación)</option><option>FOECH</option><option>LEGEND</option><option>MT TECHNOLOGY</option><option value="__otra">Otra empresa…</option></select></div>
         <button type="submit" id="btnVarios">Crear todos</button>
       </div>
       <div class="aviso" id="avisoVarios" role="status" style="white-space:pre-line;"></div>
@@ -613,15 +616,41 @@ async function accion(cuerpo, mensajeOk) {
   return true;
 }
 
+// Empresa elegida en un formulario: '' = ninguna; '__otra' pide el nombre; null = cancelado.
+function empresaElegida(sel) {
+  let e = sel.value;
+  if (e === '__otra') { e = prompt('Nombre de la empresa (como en el Plantel):', ''); if (e === null) return null; }
+  return String(e || '').trim().replace(/\s+/g, ' ').toUpperCase();
+}
+// Despues de crear un usuario: le deja la empresa (la funcion de creacion no la trae). Devuelve '' si salio bien o el motivo del fallo.
+async function dejarEmpresa(usuario, empresa) {
+  if (!empresa || CFG.prueba) return '';
+  const p = await Acceso.leer('perfiles?select=id&usuario=eq.' + encodeURIComponent(usuario), token);
+  const id = p.ok && p.datos && p.datos[0] && p.datos[0].id;
+  if (!id) return 'no se encontró al usuario recién creado';
+  const r = await Acceso.rpc('asignar_empresa', { p_id: id, p_empresa: empresa }, token);
+  return r.ok ? '' : ((r.datos && (r.datos.message || r.datos.error)) || 'error ' + r.estado);
+}
+$('nRol').addEventListener('change', () => { const a = $('nRol').value === 'admin'; $('nEmpresa').disabled = a; if (a) $('nEmpresa').value = ''; });
+
 $('formNuevo').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const usuario = Acceso.normalizarUsuario($('nUsuario').value);
-  if (await accion({ accion: 'crear', usuario, nombre: $('nNombre').value, clave: $('nClave').value, rol: $('nRol').value }, 'Usuario ' + usuario + ' creado.')) ev.target.reset();
+  const empresa = $('nRol').value === 'admin' ? '' : empresaElegida($('nEmpresa'));
+  if (empresa === null) return;
+  if (await accion({ accion: 'crear', usuario, nombre: $('nNombre').value, clave: $('nClave').value, rol: $('nRol').value }, 'Usuario ' + usuario + ' creado.' + (empresa ? ' Empresa: ' + empresa + '.' : ''))) {
+    ev.target.reset();
+    const falla = await dejarEmpresa(usuario, empresa);
+    if (falla) avisar('avisoUsuarios', 'ATENCIÓN: ' + usuario + ' se creó, pero NO se le pudo dejar la empresa (' + falla + '). Hoy ve toda la operación: pulsa "Cambiar empresa" en su fila.', 'err');
+    else if (empresa) await cargar();
+  }
 });
 
 $('formVarios').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const clave = $('vClave').value;
+  const empresa = empresaElegida($('vEmpresa'));
+  if (empresa === null) return;
   const lineas = $('vLista').value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const resultado = [];
   let creados = 0;
@@ -632,8 +661,9 @@ $('formVarios').addEventListener('submit', async (ev) => {
     const nombre = (partes.slice(1).join(' ') || usuario).trim();
     if (CFG.prueba) { resultado.push(usuario + ': modo prueba, no se creó'); continue; }
     const r = await Acceso.funcion('admin-usuarios-', { accion: 'crear', usuario, nombre, clave, rol: 'supervisor' }, token);
-    if (r.ok) creados++;
-    resultado.push(usuario + ': ' + (r.ok ? 'creado' : 'NO se creó — ' + ((r.datos && (r.datos.error || r.datos.message)) || r.estado)));
+    let nota = '';
+    if (r.ok) { creados++; if (empresa) { const falla = await dejarEmpresa(usuario, empresa); nota = falla ? ' (ATENCIÓN: sin empresa, ve todo: ' + falla + ')' : ' (' + empresa + ')'; } }
+    resultado.push(usuario + ': ' + (r.ok ? 'creado' + nota : 'NO se creó — ' + ((r.datos && (r.datos.error || r.datos.message)) || r.estado)));
     avisar('avisoVarios', resultado.join('\n'), 'bien');
   }
   $('btnVarios').disabled = false;

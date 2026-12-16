@@ -160,7 +160,7 @@
     <h2>Usuarios</h2>
     <div class="panel">
       <table>
-        <thead><tr><th>Usuario</th><th>Nombre</th><th>Rol</th><th>Estado</th><th>Clave</th><th>Último ingreso</th><th class="sin-orden">Acciones</th></tr></thead>
+        <thead><tr><th>Usuario</th><th>Nombre</th><th>Rol</th><th>Empresa</th><th>Estado</th><th>Clave</th><th>Último ingreso</th><th class="sin-orden">Acciones</th></tr></thead>
         <tbody id="tablaUsuarios"></tbody>
       </table>
     </div>
@@ -388,7 +388,7 @@ function datosDePrueba() {
   const ahora = Date.now(), h = 3600000;
   usuarios = [
     { id: '1', usuario: 'admin', nombre: 'Administrador', rol: 'admin', activo: true },
-    { id: '2', usuario: 'jcabrera', nombre: 'Supervisor de ejemplo 1', rol: 'supervisor', activo: true, debe_cambiar: true },
+    { id: '2', usuario: 'jcabrera', nombre: 'Supervisor de ejemplo 1', rol: 'supervisor', activo: true, debe_cambiar: true, empresa: 'FOECH' },
     { id: '3', usuario: 'mrojas', nombre: 'Supervisor de ejemplo 2', rol: 'supervisor', activo: false },
   ];
   ingresos = [
@@ -418,7 +418,7 @@ async function cargar() {
     return;
   }
   const [u, i, v] = await Promise.all([
-    Acceso.leer('perfiles?select=id,usuario,nombre,rol,activo,debe_cambiar&order=usuario', token),
+    Acceso.leer('perfiles?select=id,usuario,nombre,rol,activo,debe_cambiar,empresa&order=usuario', token),
     Acceso.leer('ingresos?select=fecha,usuario,pagina,resultado&order=fecha.desc&limit=' + MAX_INGRESOS, token),
     Acceso.leer('ingresos?select=fecha&order=fecha.asc&limit=1', token),
   ]);
@@ -486,12 +486,14 @@ function pintar() {
     const f = ultimo[u.usuario] ? fmtFecha.format(new Date(ultimo[u.usuario])) + ' ' + fmtHora.format(new Date(ultimo[u.usuario])) : '—';
     return '<tr><td class="mono">' + esc(u.usuario) + '</td><td>' + esc(u.nombre) + '</td>'
       + '<td>' + (u.rol === 'admin' ? 'Administrador' : 'Supervisor') + '</td>'
+      + '<td data-orden="' + esc(u.empresa || '') + '">' + (u.empresa ? '<span class="pill warn">' + esc(u.empresa) + '</span>' : 'Todas (Cobra)') + '</td>'
       + '<td><span class="pill ' + (u.activo ? 'ok">Activo' : 'bad">Desactivado') + '</span></td>'
       + '<td><span class="pill ' + (u.debe_cambiar ? 'warn">Provisoria' : 'ok">Propia') + '</span></td>'
       + '<td class="mono" data-orden="' + (ultimo[u.usuario] || '') + '">' + f + '</td>'
       + '<td><div class="acciones">'
       + '<button class="sec" data-a="clave" data-id="' + esc(u.id) + '">Cambiar clave</button>'
       + '<button class="sec" data-a="nombre" data-id="' + esc(u.id) + '">Cambiar nombre</button>'
+      + (u.rol === 'admin' ? '' : '<button class="sec" data-a="empresa" data-id="' + esc(u.id) + '">Cambiar empresa</button>')
       + '<button class="sec" data-a="rol" data-id="' + esc(u.id) + '">' + 'Cambiar rol' + '</button>'
       + '<button class="sec" data-a="estado" data-id="' + esc(u.id) + '">' + (u.activo ? 'Desactivar' : 'Activar') + '</button>'
       + '</div></td></tr>';
@@ -655,6 +657,18 @@ $('tablaUsuarios').addEventListener('click', async (ev) => {
   } else if (b.dataset.a === 'nombre') {
     const nombre = prompt('Nombre de ' + u.usuario + ':', u.nombre);
     if (nombre !== null) await accion({ accion: 'editar', id: u.id, nombre }, 'Nombre actualizado.');
+  } else if (b.dataset.a === 'empresa') {
+    // Supervisor de una empresa subcontratista: solo ve el portal de su empresa. Vacio = ve toda la operacion (Cobra).
+    const e = prompt('Empresa de ' + u.usuario + ' (como en el Plantel: FOECH, LEGEND, MT TECHNOLOGY...).\n\nDeja vacio para que vea toda la operacion (Cobra).', u.empresa || '');
+    if (e !== null) {
+      const emp = e.trim().replace(/\s+/g, ' ').toUpperCase();
+      if (CFG.prueba) { u.empresa = emp; pintar(); avisar('avisoUsuarios', 'Modo prueba: no se guardó nada.', 'bien'); }
+      else {
+        const r = await Acceso.rpc('asignar_empresa', { p_id: u.id, p_empresa: emp }, token);
+        if (!r.ok) avisar('avisoUsuarios', (r.datos && (r.datos.message || r.datos.error)) || 'No se pudo guardar (' + r.estado + '). ¿Corriste 08_asignar_empresa.sql en Supabase?');
+        else { avisar('avisoUsuarios', emp ? u.usuario + ' ahora ve solo la empresa ' + emp + '.' : u.usuario + ' ahora ve toda la operación.', 'bien'); await cargar(); }
+      }
+    }
   } else if (b.dataset.a === 'rol') {
     const aAdmin = u.rol !== 'admin';
     const pregunta = aAdmin

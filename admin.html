@@ -142,7 +142,7 @@
         <div><label for="nNombre">Nombre</label><input id="nNombre" placeholder="Juan Pérez" required></div>
         <div><label for="nClave">Clave</label><input id="nClave" type="text" minlength="6" autocomplete="off" required></div>
         <div><label for="nRol">Rol</label><select id="nRol"><option value="supervisor">Supervisor</option><option value="admin">Administrador</option></select></div>
-        <div><label for="nEmpresa">Empresa</label><select id="nEmpresa"><option value="">Ninguna (ve toda la operación)</option><option>FOECH</option><option>LEGEND</option><option>MT TECHNOLOGY</option><option value="__otra">Otra empresa…</option></select></div>
+        <div><label for="nEmpresa">Empresa</label><select id="nEmpresa"><option value="" selected disabled>— Elegir empresa —</option><option value="COBRA">COBRA (ve toda la operación)</option><option>FOECH</option><option>LEGEND</option><option>MT TECHNOLOGY</option><option value="__otra">Otra empresa…</option></select></div>
         <button type="submit">Crear</button>
       </div>
       <div class="aviso" id="avisoUsuarios" role="status"></div>
@@ -154,7 +154,7 @@
       <textarea id="vLista" rows="6" spellcheck="false" placeholder="jperez, Juan Pérez&#10;mrojas, María Rojas" required></textarea>
       <div class="fila-varios">
         <div><label for="vClave">Clave para todos</label><input id="vClave" type="text" minlength="6" autocomplete="off" required></div>
-        <div><label for="vEmpresa">Empresa de todos</label><select id="vEmpresa"><option value="">Ninguna (ve toda la operación)</option><option>FOECH</option><option>LEGEND</option><option>MT TECHNOLOGY</option><option value="__otra">Otra empresa…</option></select></div>
+        <div><label for="vEmpresa">Empresa de todos</label><select id="vEmpresa"><option value="" selected disabled>— Elegir empresa —</option><option value="COBRA">COBRA (ve toda la operación)</option><option>FOECH</option><option>LEGEND</option><option>MT TECHNOLOGY</option><option value="__otra">Otra empresa…</option></select></div>
         <button type="submit" id="btnVarios">Crear todos</button>
       </div>
       <div class="aviso" id="avisoVarios" role="status" style="white-space:pre-line;"></div>
@@ -489,7 +489,7 @@ function pintar() {
     const f = ultimo[u.usuario] ? fmtFecha.format(new Date(ultimo[u.usuario])) + ' ' + fmtHora.format(new Date(ultimo[u.usuario])) : '—';
     return '<tr><td class="mono">' + esc(u.usuario) + '</td><td>' + esc(u.nombre) + '</td>'
       + '<td>' + (u.rol === 'admin' ? 'Administrador' : 'Supervisor') + '</td>'
-      + '<td data-orden="' + esc(u.empresa || '') + '">' + (u.empresa ? '<span class="pill warn">' + esc(u.empresa) + '</span>' : 'Todas (Cobra)') + '</td>'
+      + '<td data-orden="' + esc(u.empresa || '') + '">' + (u.rol === 'admin' ? 'Todas (administrador)' : !u.empresa ? '<span class="pill bad">Sin asignar · sin acceso</span>' : String(u.empresa).toUpperCase() === 'COBRA' ? '<span class="pill ok">COBRA · ve todo</span>' : '<span class="pill warn">' + esc(u.empresa) + '</span>') + '</td>'
       + '<td><span class="pill ' + (u.activo ? 'ok">Activo' : 'bad">Desactivado') + '</span></td>'
       + '<td><span class="pill ' + (u.debe_cambiar ? 'warn">Provisoria' : 'ok">Propia') + '</span></td>'
       + '<td class="mono" data-orden="' + (ultimo[u.usuario] || '') + '">' + f + '</td>'
@@ -631,17 +631,19 @@ async function dejarEmpresa(usuario, empresa) {
   const r = await Acceso.rpc('asignar_empresa', { p_id: id, p_empresa: empresa }, token);
   return r.ok ? '' : ((r.datos && (r.datos.message || r.datos.error)) || 'error ' + r.estado);
 }
-$('nRol').addEventListener('change', () => { const a = $('nRol').value === 'admin'; $('nEmpresa').disabled = a; if (a) $('nEmpresa').value = ''; });
+$('nRol').addEventListener('change', () => { const a = $('nRol').value === 'admin'; $('nEmpresa').disabled = a; if (a) $('nEmpresa').value = ''; else if (!$('nEmpresa').value) $('nEmpresa').selectedIndex = 0; });
 
 $('formNuevo').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const usuario = Acceso.normalizarUsuario($('nUsuario').value);
-  const empresa = $('nRol').value === 'admin' ? '' : empresaElegida($('nEmpresa'));
-  if (empresa === null) return;
+  const esAdmin = $('nRol').value === 'admin';
+  if (!esAdmin && !$('nEmpresa').value) { avisar('avisoUsuarios', 'Elige la empresa del supervisor (o COBRA si debe ver toda la operación).'); $('nEmpresa').focus(); return; }
+  const empresa = esAdmin ? '' : empresaElegida($('nEmpresa'));
+  if (empresa === null || (!esAdmin && !empresa)) return;
   if (await accion({ accion: 'crear', usuario, nombre: $('nNombre').value, clave: $('nClave').value, rol: $('nRol').value }, 'Usuario ' + usuario + ' creado.' + (empresa ? ' Empresa: ' + empresa + '.' : ''))) {
     ev.target.reset();
     const falla = await dejarEmpresa(usuario, empresa);
-    if (falla) avisar('avisoUsuarios', 'ATENCIÓN: ' + usuario + ' se creó, pero NO se le pudo dejar la empresa (' + falla + '). Hoy ve toda la operación: pulsa "Cambiar empresa" en su fila.', 'err');
+    if (falla) avisar('avisoUsuarios', 'ATENCIÓN: ' + usuario + ' se creó, pero NO se le pudo dejar la empresa (' + falla + '). Hasta entonces no puede ver nada: pulsa "Cambiar empresa" en su fila.', 'err');
     else if (empresa) await cargar();
   }
 });
@@ -649,8 +651,9 @@ $('formNuevo').addEventListener('submit', async (ev) => {
 $('formVarios').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const clave = $('vClave').value;
+  if (!$('vEmpresa').value) { avisar('avisoVarios', 'Elige la empresa de estos supervisores (o COBRA si deben ver toda la operación).'); $('vEmpresa').focus(); return; }
   const empresa = empresaElegida($('vEmpresa'));
-  if (empresa === null) return;
+  if (!empresa) return;
   const lineas = $('vLista').value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const resultado = [];
   let creados = 0;
@@ -662,7 +665,7 @@ $('formVarios').addEventListener('submit', async (ev) => {
     if (CFG.prueba) { resultado.push(usuario + ': modo prueba, no se creó'); continue; }
     const r = await Acceso.funcion('admin-usuarios-', { accion: 'crear', usuario, nombre, clave, rol: 'supervisor' }, token);
     let nota = '';
-    if (r.ok) { creados++; if (empresa) { const falla = await dejarEmpresa(usuario, empresa); nota = falla ? ' (ATENCIÓN: sin empresa, ve todo: ' + falla + ')' : ' (' + empresa + ')'; } }
+    if (r.ok) { creados++; if (empresa) { const falla = await dejarEmpresa(usuario, empresa); nota = falla ? ' (ATENCIÓN: quedó sin empresa y sin acceso: ' + falla + ')' : ' (' + empresa + ')'; } }
     resultado.push(usuario + ': ' + (r.ok ? 'creado' + nota : 'NO se creó — ' + ((r.datos && (r.datos.error || r.datos.message)) || r.estado)));
     avisar('avisoVarios', resultado.join('\n'), 'bien');
   }
@@ -689,14 +692,14 @@ $('tablaUsuarios').addEventListener('click', async (ev) => {
     if (nombre !== null) await accion({ accion: 'editar', id: u.id, nombre }, 'Nombre actualizado.');
   } else if (b.dataset.a === 'empresa') {
     // Supervisor de una empresa subcontratista: solo ve el portal de su empresa. Vacio = ve toda la operacion (Cobra).
-    const e = prompt('Empresa de ' + u.usuario + ' (como en el Plantel: FOECH, LEGEND, MT TECHNOLOGY...).\n\nDeja vacio para que vea toda la operacion (Cobra).', u.empresa || '');
+    const e = prompt('Empresa de ' + u.usuario + ' (FOECH, LEGEND, MT TECHNOLOGY...).\n\nEscribe COBRA para que vea toda la operación. Vacío = sin acceso hasta que le asignes una.', u.empresa || '');
     if (e !== null) {
       const emp = e.trim().replace(/\s+/g, ' ').toUpperCase();
       if (CFG.prueba) { u.empresa = emp; pintar(); avisar('avisoUsuarios', 'Modo prueba: no se guardó nada.', 'bien'); }
       else {
         const r = await Acceso.rpc('asignar_empresa', { p_id: u.id, p_empresa: emp }, token);
         if (!r.ok) avisar('avisoUsuarios', (r.datos && (r.datos.message || r.datos.error)) || 'No se pudo guardar (' + r.estado + '). ¿Corriste 08_asignar_empresa.sql en Supabase?');
-        else { avisar('avisoUsuarios', emp ? u.usuario + ' ahora ve solo la empresa ' + emp + '.' : u.usuario + ' ahora ve toda la operación.', 'bien'); await cargar(); }
+        else { avisar('avisoUsuarios', !emp ? u.usuario + ' quedó sin acceso hasta que le asignes una empresa.' : emp === 'COBRA' ? u.usuario + ' ahora ve toda la operación.' : u.usuario + ' ahora ve solo la empresa ' + emp + '.', 'bien'); await cargar(); }
       }
     }
   } else if (b.dataset.a === 'rol') {
